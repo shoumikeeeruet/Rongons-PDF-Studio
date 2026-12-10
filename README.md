@@ -26,6 +26,13 @@ Click **More info → Run anyway**.
 - **Remembers everything**: your open tabs, split layout and the page you were on in each PDF.
 - **Full PDF tools** (Mozilla pdf.js): search, zoom, thumbnails, outline, rotate,
   text selection, highlight / draw / text annotations, print, save.
+- **Custom printing** (Ctrl+P or the Print button):
+  - All pages, current page, or chosen pages (for example `1-5, 8, 11-13`); odd or even pages only.
+  - **Manual two-sided printing** for printers without duplex: prints the fronts, shows simple steps
+    to put the paper back, then prints the backs (reverse order and blank-back options).
+  - Paper size (A4, A5, Letter, Legal), orientation, **1, 2 or 4 pages per sheet**, margins,
+    fit / actual size / fill, auto-rotate, quality (150/200/300 dpi), colour or black & white.
+  - Your highlights, drawings and filled forms are printed too. Settings are remembered.
 - **Recent files** list, dark mode (follows Windows), full screen.
 - Double-clicking a PDF in Explorer opens it as a new tab in the running app.
 
@@ -42,7 +49,7 @@ Click **More info → Run anyway**.
 | Ctrl + Shift + M | Move tab to the other side |
 | F6 | Switch between left and right side |
 | Ctrl + F | Find |
-| Ctrl + P | Print |
+| Ctrl + P | Print (custom options) |
 | F11 | Full screen |
 | F1 | Show shortcuts |
 

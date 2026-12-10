@@ -368,6 +368,22 @@ function hookFrame(win, tab) {
     link.rel = "stylesheet";
     link.href = "studio.css";
     win.document.head.append(link);
+    // Use the app's own print screen instead of pdf.js's basic one
+    // (pdf.js routes Ctrl+P and its print buttons through window.print).
+    win.print = () => {
+      const f = findTab(tab.id);
+      if (f) activate(f.pane, tab.id);
+      openPrintDialog();
+    };
+    win.document.addEventListener("click", (ev) => {
+      if (ev.target.closest?.("#printButton, #secondaryPrint")) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const f = findTab(tab.id);
+        if (f) activate(f.pane, tab.id);
+        openPrintDialog();
+      }
+    }, true);
   } catch (_) {}
 }
 
@@ -707,7 +723,8 @@ function onKeyDown(e) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key;
   let handled = true;
-  if (ctrl && !e.shiftKey && (key === "o" || key === "O")) openWithDialog();
+  if (ctrl && !e.shiftKey && (key === "p" || key === "P")) openPrintDialog();
+  else if (ctrl && !e.shiftKey && (key === "o" || key === "O")) openWithDialog();
   else if (ctrl && (key === "w" || key === "W" || key === "F4")) {
     const t = activeTab();
     if (t) closeTab(t.id);
@@ -749,6 +766,10 @@ function onKeyDown(e) {
     closeMenu();
     showHelp(false);
     handled = false;
+    if (!$("#printModal").hidden && $("#printProgress").hidden) {
+      closePrintDialog();
+      handled = true;
+    }
   } else handled = false;
 
   if (handled) {
@@ -762,6 +783,7 @@ document.addEventListener("keydown", onKeyDown, true);
 // Top bar buttons
 // ------------------------------------------------------------------
 $("#btnOpen").addEventListener("click", () => openWithDialog());
+$("#btnPrint").addEventListener("click", () => openPrintDialog());
 $("#btnSplit").addEventListener("click", toggleSplit);
 $("#btnLayout").addEventListener("click", () => {
   state.vertical = !state.vertical;

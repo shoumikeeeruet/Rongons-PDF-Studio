@@ -291,3 +291,68 @@ body.dragging-tab iframe, body.resizing iframe, body.os-drag iframe { pointer-ev
 .muted { color: var(--muted); }
 .modal-card .btn { margin-top: 10px; float: right; }
 .modal-card::after { content: ""; display: block; clear: both; }
+
+/* ---------- print dialog ---------- */
+#printFrame { position: fixed; width: 0; height: 0; border: 0; left: -10px; top: -10px; visibility: hidden; }
+.print-modal { background: rgba(0, 0, 0, .4); }
+.print-card {
+  width: min(980px, 96vw);
+  max-height: 92vh;
+  display: flex; flex-direction: column;
+  background: var(--panel); border-radius: 16px; box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.p-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 16px 20px 10px; border-bottom: 1px solid var(--border); }
+.p-head h2 { margin: 0; font-size: 18px; }
+.p-head .sub { color: var(--muted); font-size: 12px; margin-top: 2px; max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-head .x { border: 0; background: transparent; color: var(--muted); font-size: 16px; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; }
+.p-head .x:hover { background: var(--tab-hover); color: var(--text); }
+.p-body { padding: 14px 20px; overflow: auto; }
+.p-body.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px; }
+.p-body section { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.p-body h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent); }
+.p-body h4 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; }
+.p-body small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; margin-top: 1px; }
+.p-body b { font-weight: 600; }
+.p-body .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+.p-body .lead { font-size: 14px; margin: 4px 0 10px; }
+.p-body .dim { opacity: .5; }
+
+.radio-row { display: flex; gap: 10px; align-items: flex-start; padding: 6px 4px; border-radius: 8px; cursor: pointer; }
+.radio-row:hover { background: var(--tab-hover); }
+.radio-row input { accent-color: var(--accent); margin-top: 3px; }
+
+.range {
+  width: 100%; margin: 4px 0 2px; height: 32px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text;
+}
+.range:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; }
+.seg button {
+  flex: 1 1 auto; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px;
+  padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { background: var(--tab-hover); }
+.seg button.on { background: var(--accent); color: #fff; }
+
+.sw-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 4px; border-radius: 8px; cursor: pointer; }
+.sw-row:hover { background: var(--tab-hover); }
+.sw-row input { position: absolute; opacity: 0; pointer-events: none; }
+.sw-row .sw { flex: none; width: 36px; height: 20px; border-radius: 20px; background: var(--border); position: relative; transition: background .15s; }
+.sw-row .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.sw-row input:checked + .sw { background: var(--accent); }
+.sw-row input:checked + .sw::after { transform: translateX(16px); }
+
+.p-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bar); }
+.p-foot .grow { flex: 1; }
+.p-foot .summary { font-size: 12.5px; color: var(--muted); }
+.p-foot .summary.bad { color: #d32f2f; }
+.steps { margin: 0 0 6px; padding-left: 22px; }
+.steps li { margin: 8px 0; line-height: 1.5; }
+
+.pp { width: 380px; }
+.pp-label { font-weight: 600; margin-bottom: 10px; }
+.pp-bar { height: 8px; border-radius: 8px; background: var(--border); overflow: hidden; }
+.pp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
