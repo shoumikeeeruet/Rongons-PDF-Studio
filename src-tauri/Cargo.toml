@@ -1,0 +1,21 @@
+[package]
+name = "rongons-pdf-studio"
+version = "1.0.0"
+description = "Rongon's PDF Studio - fast PDF reader with tabs and split view"
+authors = ["Shoumik Zaman Rongon"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

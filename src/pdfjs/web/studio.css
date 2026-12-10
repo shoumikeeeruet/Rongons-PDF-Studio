@@ -1,0 +1,2 @@
+/* Rongon's PDF Studio tweaks for the embedded pdf.js viewer */
+#openFile, #secondaryOpenFile { display: none !important; }
