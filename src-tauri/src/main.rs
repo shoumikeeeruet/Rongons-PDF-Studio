@@ -48,6 +48,45 @@ fn show_in_folder(path: String) {
     }
 }
 
+/// Opens the print window for the current page using WebView2's native API.
+/// `system = false` shows the Edge print preview, `true` shows the classic Windows print dialog.
+/// This is more reliable than calling window.print() from a script.
+#[tauri::command]
+async fn show_print_ui(window: tauri::WebviewWindow, system: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        window
+            .with_webview(move |pw| {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2_16, COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER,
+                    COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM,
+                };
+                use windows_core::Interface;
+                let kind = if system {
+                    COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM
+                } else {
+                    COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER
+                };
+                let result = unsafe {
+                    pw.controller()
+                        .CoreWebView2()
+                        .and_then(|core| core.cast::<ICoreWebView2_16>())
+                        .and_then(|core16| core16.ShowPrintUI(kind))
+                };
+                let _ = tx.send(result.map_err(|e| e.to_string()));
+            })
+            .map_err(|e| e.to_string())?;
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, system);
+        Err("native print window is only available on Windows".into())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         // Only one window: opening another PDF from Explorer adds a tab to the running app.
@@ -66,7 +105,8 @@ fn main() {
             read_pdf,
             file_exists,
             startup_files,
-            show_in_folder
+            show_in_folder,
+            show_print_ui
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rongon's PDF Studio");

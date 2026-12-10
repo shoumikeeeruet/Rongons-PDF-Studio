@@ -31,6 +31,7 @@ const PRINT_DEFAULTS = {
   quality: "standard",
   gray: false,
   autoRotate: true,
+  dialog: "preview",
 };
 
 let printJob = null; // { tab, app, pdf, opts, plan, stage, urls }
@@ -181,13 +182,17 @@ async function printSides(job, sides, label) {
 
   const css = `
     @page { size: ${geo.W}pt ${geo.H}pt; margin: 0; }
-    html, body { margin: 0; padding: 0; background: #fff; }
-    .sheet { width: ${geo.W}pt; height: ${geo.H}pt; box-sizing: border-box; padding: ${geo.m}pt;
+    @media print {
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; height: auto !important; overflow: visible !important; }
+      body > *:not(#printRoot) { display: none !important; }
+      #printRoot { display: block !important; }
+    }
+    #printRoot .sheet { width: ${geo.W}pt; height: ${geo.H}pt; box-sizing: border-box; padding: ${geo.m}pt; background: #fff;
       display: grid; grid-template-columns: repeat(${geo.cols}, 1fr); grid-template-rows: repeat(${geo.rows}, 1fr);
-      gap: ${geo.gap}pt; overflow: hidden; break-after: page; page-break-after: always; }
-    .sheet:last-child { break-after: auto; page-break-after: auto; }
-    .cell { display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 0; min-height: 0; }
-    .cell img { display: block; flex: none; }
+      gap: ${geo.gap}pt; overflow: hidden; break-after: page; page-break-after: always; break-inside: avoid; }
+    #printRoot .sheet:last-child { break-after: auto; page-break-after: auto; }
+    #printRoot .cell { display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 0; min-height: 0; }
+    #printRoot .cell img { display: block; flex: none; }
   `;
   let body = "";
   for (const side of sides) {
@@ -199,18 +204,36 @@ async function printSides(job, sides, label) {
     }
     body += "</div>";
   }
-  const frame = $("#printFrame");
-  const doc = frame.contentDocument;
-  doc.open();
-  doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(job.tab.name)}</title><style>${css}</style></head><body>${body}</body></html>`);
-  doc.close();
-  await Promise.all([...doc.images].map((img) => img.decode().catch(() => {})));
+
+  // Replace the previous job (its images are freed only now, so a running print job is never cut off).
+  const root = $("#printRoot");
+  const oldUrls = printedUrls;
+  printedUrls = job.urls;
+  job.urls = [];
+  $("#printStyle").textContent = css;
+  root.innerHTML = body;
+  setTimeout(() => oldUrls.forEach((u) => URL.revokeObjectURL(u)), 1000);
+  await Promise.all([...root.querySelectorAll("img")].map((img) => img.decode().catch(() => {})));
+  // Let the browser finish laying out the sheets before the print window reads them.
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   hideProgress();
-  frame.contentWindow.focus();
-  frame.contentWindow.print();
-  // Give keyboard focus back to the app so shortcuts keep working.
-  window.focus();
+  await openPrintWindow(job.opts.dialog === "system");
   printModal.querySelector(".btn.primary")?.focus();
+}
+
+let printedUrls = [];
+
+/** Opens the print window once. Uses WebView2's native call; falls back to window.print(). */
+async function openPrintWindow(system) {
+  if (TAURI) {
+    try {
+      await api.invoke("show_print_ui", { system });
+      return;
+    } catch (e) {
+      console.warn("Native print window failed, using window.print()", e);
+    }
+  }
+  window.print();
 }
 
 function escapeHtml(s) {
@@ -219,7 +242,7 @@ function escapeHtml(s) {
 
 function freeJobImages(job) {
   if (!job) return;
-  job.urls.forEach((u) => URL.revokeObjectURL(u));
+  job.urls.forEach((u) => URL.revokeObjectURL(u)); // only images not sent to the printer
   job.urls = [];
 }
 
@@ -260,9 +283,7 @@ function closePrintDialog() {
   printModal.hidden = true;
   hideProgress();
   try { activeTab()?.iframe?.contentWindow?.focus(); } catch (_) {}
-  // Keep images a little longer in case Windows is still spooling the job.
-  const old = printJob;
-  setTimeout(() => freeJobImages(old), 60000);
+  freeJobImages(printJob);
   printJob = null;
 }
 
@@ -374,7 +395,10 @@ function renderPrintDialog() {
         ${seg("quality", o.quality, [["draft", "Draft 150 dpi"], ["standard", "Standard 200 dpi"], ["high", "High 300 dpi"]])}
         <h4>Colour</h4>
         ${seg("gray", o.gray ? "1" : "0", [["0", "Colour"], ["1", "Black &amp; white"]])}
-        <p class="note">You choose the printer and number of copies in the next window.</p>
+        <h4>Print window</h4>
+        ${seg("dialog", o.dialog, [["preview", "Edge print preview"], ["system", "Classic Windows dialog"]])}
+        <p class="note">You choose the printer and number of copies in the next window.
+          If your printer has special settings (tray, paper type), use the classic Windows dialog.</p>
       </section>
     </div>
     <div class="p-foot">

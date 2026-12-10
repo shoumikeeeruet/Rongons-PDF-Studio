@@ -293,7 +293,7 @@ body.dragging-tab iframe, body.resizing iframe, body.os-drag iframe { pointer-ev
 .modal-card::after { content: ""; display: block; clear: both; }
 
 /* ---------- print dialog ---------- */
-#printFrame { position: fixed; width: 0; height: 0; border: 0; left: -10px; top: -10px; visibility: hidden; }
+#printRoot { display: none; }
 .print-modal { background: rgba(0, 0, 0, .4); }
 .print-card {
   width: min(980px, 96vw);
