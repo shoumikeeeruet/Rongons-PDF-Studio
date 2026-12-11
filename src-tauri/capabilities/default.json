@@ -7,6 +7,8 @@
     "core:window:allow-set-title",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
-    "dialog:default"
+    "core:window:allow-request-user-attention",
+    "dialog:default",
+    "notification:default"
   ]
 }

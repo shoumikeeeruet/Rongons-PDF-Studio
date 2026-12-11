@@ -356,3 +356,6 @@ body.dragging-tab iframe, body.resizing iframe, body.os-drag iframe { pointer-ev
 .pp-label { font-weight: 600; margin-bottom: 10px; }
 .pp-bar { height: 8px; border-radius: 8px; background: var(--border); overflow: hidden; }
 .pp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+.spin { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
+  border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

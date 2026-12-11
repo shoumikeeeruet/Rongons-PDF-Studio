@@ -87,6 +87,77 @@ async fn show_print_ui(window: tauri::WebviewWindow, system: bool) -> Result<(),
     }
 }
 
+/// The PowerShell process that watches the Windows print queue (only one at a time).
+struct PrintWatch(std::sync::Mutex<Option<std::process::Child>>);
+
+/// Waits until a print job whose name contains `marker` has appeared in the Windows print queue
+/// and then left it (= the printer has finished it). Returns "done", "timeout" or "stopped".
+#[tauri::command]
+async fn watch_print_job(state: tauri::State<'_, PrintWatch>, marker: String) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        use std::os::windows::process::CommandExt;
+        let safe: String = marker.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if safe.is_empty() {
+            return Err("empty marker".into());
+        }
+        let script = format!(
+            "$m='{}'; $end=(Get-Date).AddMinutes(45); $seen=$false; \
+             while((Get-Date) -lt $end) {{ \
+               $n=@(Get-CimInstance -ClassName Win32_PrintJob -ErrorAction SilentlyContinue | Where-Object {{ $_.Document -like ('*'+$m+'*') }}).Count; \
+               if($n -gt 0) {{ $seen=$true }} elseif($seen) {{ 'done'; exit }}; \
+               Start-Sleep -Milliseconds 400 }}; 'timeout'",
+            safe
+        );
+        let mut child = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let mut out = child.stdout.take().ok_or("no output")?;
+        {
+            let mut slot = state.0.lock().map_err(|e| e.to_string())?;
+            if let Some(mut old) = slot.take() {
+                let _ = old.kill();
+            }
+            *slot = Some(child);
+        }
+        let text = tauri::async_runtime::spawn_blocking(move || {
+            let mut s = String::new();
+            let _ = out.read_to_string(&mut s);
+            s
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let text = text.trim().to_string();
+        Ok(if text.ends_with("done") {
+            "done".into()
+        } else if text.ends_with("timeout") {
+            "timeout".into()
+        } else {
+            "stopped".into()
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, marker);
+        Err("print queue watching is only available on Windows".into())
+    }
+}
+
+/// Stops the print queue watcher (used when you go to step 2 early or close the print screen).
+#[tauri::command]
+fn stop_print_watch(state: tauri::State<'_, PrintWatch>) {
+    if let Ok(mut slot) = state.0.lock() {
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         // Only one window: opening another PDF from Explorer adds a tab to the running app.
@@ -101,12 +172,16 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .manage(PrintWatch(std::sync::Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             read_pdf,
             file_exists,
             startup_files,
             show_in_folder,
-            show_print_ui
+            show_print_ui,
+            watch_print_job,
+            stop_print_watch
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rongon's PDF Studio");

@@ -19,7 +19,7 @@ const PRINT_DEFAULTS = {
   scope: "all",
   range: "",
   subset: "all",
-  duplex: false,
+  mode: "one", // one | manual | rodd | reven | rduplex
   reverseBack: true,
   reverseFront: false,
   blankForOdd: true,
@@ -39,6 +39,8 @@ let printJob = null; // { tab, app, pdf, opts, plan, stage, urls }
 function loadPrintPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem("studio.print") || "{}");
+    if (!saved.mode) saved.mode = saved.duplex ? "manual" : "one";
+    delete saved.duplex;
     return { ...PRINT_DEFAULTS, ...saved, scope: "all", range: "" };
   } catch (_) {
     return { ...PRINT_DEFAULTS };
@@ -78,6 +80,7 @@ function selectedPages(o, total, current) {
   else if (o.scope === "current") base = [Math.min(Math.max(current - 1, 0), total - 1)];
   else base = parseRange(o.range, total);
   if (!base) return null;
+  if (isRongon(o)) return base; // Rongon's Style picks odd/even pages itself
   if (o.subset === "odd") base = base.filter((i) => i % 2 === 0);
   if (o.subset === "even") base = base.filter((i) => i % 2 === 1);
   return base;
@@ -98,6 +101,31 @@ function duplexPlan(sides, o) {
   if (o.reverseFront) front = front.slice().reverse();
   if (o.reverseBack) back = back.slice().reverse();
   return { front, back };
+}
+
+// ------------------------------------------------------------------
+// Rongon's Style — for a printer that prints the LAST page it receives FIRST.
+// The order sent to the printer is the opposite of the order the paper comes out.
+// ------------------------------------------------------------------
+const isRongon = (o) => o.mode === "rodd" || o.mode === "reven" || o.mode === "rduplex";
+
+/** Odd (or even) pages only; page 1 (or 2) comes out first, so they are sent last-to-first. */
+function rongonSingle(pages, o, wantOdd) {
+  const sel = pages.filter((i) => (i % 2 === 0) === wantOdd);
+  return toSides(sel, Number(o.perSheet)).reverse();
+}
+
+/**
+ * Step 1 = even pages, the last even page comes out first (sent 2, 4, 6).
+ *          With an odd page count a blank comes out first (sent 2, 4, blank).
+ * Step 2 = odd pages, the last odd page comes out first (sent 1, 3, 5).
+ */
+function rongonDuplex(pages, o) {
+  const sides = toSides(pages, Number(o.perSheet));
+  const odd = sides.filter((_, i) => i % 2 === 0);
+  let even = sides.filter((_, i) => i % 2 === 1);
+  if (sides.length % 2 === 1) even = even.concat([[BLANK]]);
+  return { even, odd };
 }
 
 function sheetGeometry(o, firstPageLandscape) {
@@ -168,7 +196,7 @@ async function renderPage(job, pageIdx, geo) {
 }
 
 /** Renders the given sides and opens the Windows print dialog. */
-async function printSides(job, sides, label) {
+async function printSides(job, sides, label, jobName) {
   const geo = job.geo;
   job.cancelled = false;
   const needed = [...new Set(sides.flat().filter((p) => p !== BLANK))];
@@ -217,6 +245,8 @@ async function printSides(job, sides, label) {
   // Let the browser finish laying out the sheets before the print window reads them.
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   hideProgress();
+  // The page title becomes the Windows print job name (used to watch the print queue).
+  document.title = jobName || `${job.tab.name} — Rongon's PDF Studio`;
   await openPrintWindow(job.opts.dialog === "system");
   printModal.querySelector(".btn.primary")?.focus();
 }
@@ -280,6 +310,8 @@ function openPrintDialog() {
 
 function closePrintDialog() {
   if (printJob) printJob.cancelled = true;
+  stopEvenWatch();
+  updateTitle();
   printModal.hidden = true;
   hideProgress();
   try { activeTab()?.iframe?.contentWindow?.focus(); } catch (_) {}
@@ -307,7 +339,19 @@ function summaryText(job) {
   if (!pages) return { ok: false, text: `Enter valid pages between 1 and ${job.total}, like 1-5, 8, 11-13` };
   if (!pages.length) return { ok: false, text: "No pages match your choice" };
   const sides = toSides(pages, Number(o.perSheet));
-  if (o.duplex) {
+  if (o.mode === "rodd" || o.mode === "reven") {
+    const odd = o.mode === "rodd";
+    const n = pages.filter((i) => (i % 2 === 0) === odd).length;
+    if (!n) return { ok: false, text: `There are no ${odd ? "odd" : "even"} pages in your selection` };
+    return { ok: true, text: `${n} ${odd ? "odd" : "even"} pages → page ${odd ? 1 : 2} comes out first` };
+  }
+  if (o.mode === "rduplex") {
+    if (pages.length < 2) return { ok: false, text: "Choose at least 2 pages for duplex" };
+    const r = rongonDuplex(pages, o);
+    const blank = sides.length % 2 === 1 ? " + 1 blank" : "";
+    return { ok: true, text: `${r.odd.length} sheets → step 1: ${r.even.length - (blank ? 1 : 0)} even sides${blank}, step 2: ${r.odd.length} odd sides` };
+  }
+  if (o.mode === "manual") {
     const plan = duplexPlan(sides, o);
     return { ok: true, text: `${pages.length} pages → ${plan.front.length} sheets of paper (front ${plan.front.length} sides, back ${plan.back.length} sides)` };
   }
@@ -319,6 +363,26 @@ function renderPrintDialog() {
   if (!job) return;
   const o = job.opts;
   const card = $("#printCard");
+
+  if (job.stage === "rwait") {
+    const done = job.evenDone;
+    card.innerHTML = `
+      <div class="p-head"><h2>${done ? "Step 1 finished 🔔" : "Step 1: printing even pages"}</h2><button class="x" data-act="close" title="Close">✕</button></div>
+      <div class="p-body">
+        <p class="lead">${done ? "<b>Even pages are printed.</b>" : `<span class="spin"></span> ${escapeHtml(job.watchStatus || "")}`}</p>
+        ${done
+          ? `<p>Wait until the paper stops coming out. Then put the printed pages back into the printer your way, and click <b>Step 2: print odd pages</b>.</p>`
+          : `<p>When the printer finishes the even pages, you will hear a bell and get a Windows notification. You can use other apps meanwhile.</p>`}
+        <p class="note">Step 2 prints ${job.rplan.odd.length} odd sides. The last odd page comes out first.</p>
+      </div>
+      <div class="p-foot">
+        <button class="btn" data-act="even-again">Print even pages again</button>
+        <span class="grow"></span>
+        <button class="btn" data-act="close">Close</button>
+        <button class="btn primary" data-act="print-odd">Step 2: print odd pages (${job.rplan.odd.length})</button>
+      </div>`;
+    return;
+  }
 
   if (job.stage === "back") {
     const n = job.plan.back.length;
@@ -358,19 +422,23 @@ function renderPrintDialog() {
         ${radio("scope", "current", o.scope, "Current page", `Page ${job.current}`)}
         ${radio("scope", "custom", o.scope, "Choose pages", "Example: 1-5, 8, 11-13")}
         <input class="range ${o.scope === "custom" ? "" : "dim"}" data-name="range" placeholder="1-5, 8, 11-13" value="${escapeHtml(o.range)}" spellcheck="false">
-        <h4>Include</h4>
-        ${seg("subset", o.subset, [["all", "All"], ["odd", "Odd pages"], ["even", "Even pages"]])}
+        ${isRongon(o) ? "" : `<h4>Include</h4>
+        ${seg("subset", o.subset, [["all", "All"], ["odd", "Odd pages"], ["even", "Even pages"]])}`}
       </section>
 
       <section>
         <h3>Sides</h3>
-        ${radio("duplex", "no", o.duplex ? "yes" : "no", "One-sided", "Each side of paper printed separately")}
-        ${radio("duplex", "yes", o.duplex ? "yes" : "no", "Two-sided (manual)", "For printers without duplex: prints the fronts, you put the paper back, then it prints the backs")}
-        <div class="${o.duplex ? "" : "dim"}">
+        ${radio("mode", "one", o.mode, "One-sided", "Each side of paper printed separately")}
+        ${radio("mode", "manual", o.mode, "Two-sided (manual)", "For printers without duplex: prints the fronts, you put the paper back, then it prints the backs")}
+        <div class="${o.mode === "manual" ? "" : "dim"}">
           ${sw("reverseBack", o.reverseBack, "Reverse order for back side", "Recommended for most printers")}
           ${sw("reverseFront", o.reverseFront, "Reverse order for front side", "Only if your printer stacks pages face up")}
           ${sw("blankForOdd", o.blankForOdd, "Blank back for the last sheet", "Keeps pages matched when the count is odd")}
         </div>
+        <h4>Rongon's Style</h4>
+        ${radio("mode", "rodd", o.mode, "Rongon's Style Odd", "Odd pages only. Page 1 comes out first.")}
+        ${radio("mode", "reven", o.mode, "Rongon's Style Even", "Even pages only. Page 2 comes out first.")}
+        ${radio("mode", "rduplex", o.mode, "Rongon's Style Duplex", "Step 1: even pages, last even page comes out first (blank first if the page count is odd). A bell rings when done. Step 2: odd pages, last odd page comes out first.")}
         <p class="note">Tip: test with 2–4 pages first to learn how your printer takes paper back.</p>
       </section>
 
@@ -405,7 +473,7 @@ function renderPrintDialog() {
       <span class="summary ${sum.ok ? "" : "bad"}">${sum.text}</span>
       <span class="grow"></span>
       <button class="btn" data-act="close">Cancel</button>
-      <button class="btn primary" data-act="print" ${sum.ok ? "" : "disabled"}>${o.duplex ? "Print front side" : "Print"}</button>
+      <button class="btn primary" data-act="print" ${sum.ok ? "" : "disabled"}>${{ manual: "Print front side", rodd: "Print odd pages", reven: "Print even pages", rduplex: "Step 1: print even pages" }[o.mode] || "Print"}</button>
     </div>`;
 }
 
@@ -434,6 +502,12 @@ printModal.addEventListener("click", async (e) => {
       closePrintDialog();
       toast("Back side sent to the printer");
     } else if (act === "front-again") await printSides(job, job.plan.front, "Preparing front side");
+    else if (act === "print-odd") {
+      stopEvenWatch();
+      await printSides(job, job.rplan.odd, "Preparing odd pages", `${job.tab.name} - step 2 odd pages`);
+      closePrintDialog();
+      toast("Odd pages sent to the printer");
+    } else if (act === "even-again") await printEvenStep(job);
   } catch (err) {
     hideProgress();
     if (String(err?.message) !== "cancelled") toast("Printing failed: " + (err?.message || err));
@@ -446,7 +520,7 @@ printModal.addEventListener("change", (e) => {
   if (!job || !t.dataset.name || (t.type !== "checkbox" && t.type !== "radio")) return;
   const name = t.dataset.name;
   if (t.type === "checkbox") job.opts[name] = t.checked;
-  else if (t.type === "radio") job.opts[name] = name === "duplex" ? t.value === "yes" : t.value;
+  else if (t.type === "radio") job.opts[name] = t.value;
   renderPrintDialog();
 });
 
@@ -484,7 +558,20 @@ async function startPrint() {
   const vp = first.getViewport({ scale: 1 });
   job.geo = sheetGeometry(o, vp.width > vp.height);
   const sides = toSides(pages, Number(o.perSheet));
-  if (!o.duplex) {
+  if (o.mode === "rodd" || o.mode === "reven") {
+    const list = rongonSingle(pages, o, o.mode === "rodd");
+    if (!list.length) return toast("There are no such pages in your selection");
+    await printSides(job, list, "Preparing pages", `${job.tab.name} - ${o.mode === "rodd" ? "odd" : "even"} pages`);
+    closePrintDialog();
+    return;
+  }
+  if (o.mode === "rduplex") {
+    primeAudio();
+    job.rplan = rongonDuplex(pages, o);
+    await printEvenStep(job);
+    return;
+  }
+  if (o.mode !== "manual") {
     await printSides(job, sides, "Preparing pages");
     closePrintDialog();
     return;
@@ -511,3 +598,97 @@ $("#printProgress .btn").addEventListener("click", () => {
   if (printJob) printJob.cancelled = true;
   hideProgress();
 });
+
+// ------------------------------------------------------------------
+// Rongon's Style Duplex: watch the Windows print queue, then ring a bell
+// ------------------------------------------------------------------
+async function printEvenStep(job) {
+  const marker = "RPS" + Date.now().toString(36).toUpperCase();
+  job.marker = marker;
+  job.evenDone = false;
+  job.watchStatus = "Waiting for you to click Print in the print window…";
+  await printSides(job, job.rplan.even, "Preparing even pages", `${marker} ${job.tab.name} - step 1 even pages`);
+  job.stage = "rwait";
+  renderPrintDialog();
+  watchEvenJob(job, marker);
+}
+
+async function watchEvenJob(job, marker) {
+  if (!TAURI) {
+    job.watchStatus = "Printer watching works only in the Windows app.";
+    renderPrintDialog();
+    return;
+  }
+  let result;
+  try {
+    job.watchStatus = "Waiting for the printer to finish the even pages…";
+    renderPrintDialog();
+    result = await api.invoke("watch_print_job", { marker });
+  } catch (e) {
+    result = "error";
+  }
+  if (printJob !== job || job.marker !== marker) return; // closed or restarted meanwhile
+  updateTitle();
+  if (result === "done") {
+    job.evenDone = true;
+    ringBell();
+    notifyUser("Even pages are printed", "Put the pages back into the printer, then click \"Step 2: print odd pages\".");
+  } else if (result === "timeout") {
+    job.watchStatus = "The even pages job was not seen in the print queue. When they are printed, click Step 2.";
+  } else if (result === "error") {
+    job.watchStatus = "Could not watch the printer. When the even pages are printed, click Step 2.";
+  } else {
+    return; // stopped
+  }
+  renderPrintDialog();
+}
+
+function stopEvenWatch() {
+  if (TAURI) api.invoke("stop_print_watch").catch(() => {});
+}
+
+let audioCtx = null;
+function primeAudio() {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    audioCtx.resume();
+  } catch (_) {}
+}
+
+/** A soft two-strike bell made with Web Audio (no sound file needed). */
+function ringBell() {
+  try {
+    primeAudio();
+    const ctx = audioCtx;
+    const strike = (t0) => {
+      [[880, 1], [1320, 0.35], [1760, 0.5], [2640, 0.2]].forEach(([f, a]) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.4 * a, t0 + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
+        o.connect(g).connect(ctx.destination);
+        o.start(t0);
+        o.stop(t0 + 2.3);
+      });
+    };
+    strike(ctx.currentTime + 0.05);
+    strike(ctx.currentTime + 0.95);
+  } catch (_) {}
+}
+
+async function notifyUser(title, body) {
+  try {
+    const n = TAURI && TAURI.notification;
+    if (n) {
+      let ok = await n.isPermissionGranted();
+      if (!ok) ok = (await n.requestPermission()) === "granted";
+      if (ok) n.sendNotification({ title, body });
+    }
+  } catch (_) {}
+  try {
+    await api.win()?.requestUserAttention(2); // flash the taskbar button
+  } catch (_) {}
+}
